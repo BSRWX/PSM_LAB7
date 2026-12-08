@@ -162,7 +162,7 @@ class WeatherActivity : ComponentActivity() {
         val city = intent.getStringExtra(AppConstants.EXTRA_CITY).orEmpty()
 
         setContent {
-            MaterialTheme {
+            WeatherDarkTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
