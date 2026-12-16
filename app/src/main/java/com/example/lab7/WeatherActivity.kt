@@ -1,185 +1,109 @@
 package com.example.lab7
 
-import android.app.Activity
-import android.content.Context
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.example.lab7.models.AppConstants
 import com.example.lab7.models.WeatherData
-import com.example.lab7.models.WeatherUiState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONException
-import org.json.JSONObject
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import com.example.lab7.models.WeatherScreenState
+import com.example.lab7.ui.components.OfflineBanner
+import com.example.lab7.viewmodel.WeatherViewModel
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
-
-class WeatherViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
-    val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
-
-    private var hasFetched = false
-
-    fun loadWeatherIfNeeded(city: String, context: Context) {
-        if (hasFetched) return
-        hasFetched = true
-
-        viewModelScope.launch {
-            _uiState.value = WeatherUiState.Loading
-            val result = fetchWeatherFromApi(city, context)
-            _uiState.value = result
-        }
-    }
-
-    private suspend fun fetchWeatherFromApi(city: String, context: Context): WeatherUiState =
-        withContext(Dispatchers.IO) {
-            var connection: HttpURLConnection? = null
-            try {
-                val apiKey = BuildConfig.OPENWEATHER_API_KEY
-                if (apiKey.isBlank()) {
-                    Log.e("WeatherApp", "Brak klucza OPENWEATHER_API_KEY w local.properties!")
-                    return@withContext WeatherUiState.Failed(
-                        context.getString(R.string.error_invalid_api_key)
-                    )
-                }
-
-                val encodedCity = URLEncoder.encode(city, "UTF-8")
-                val lang = Locale.getDefault().language.ifBlank { "pl" }
-                val urlString =
-                    "https://api.openweathermap.org/data/2.5/weather?q=$encodedCity&appid=$apiKey&units=metric&lang=$lang"
-
-                val url = URL(urlString)
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                }
-
-                val responseCode = connection.responseCode
-                Log.d("WeatherApp", "HTTP Response Code: $responseCode")
-
-                when (responseCode) {
-                    HttpURLConnection.HTTP_OK -> {
-                        val rawResponse = connection.inputStream.bufferedReader().use { it.readText() }
-                        Log.d("WeatherApp", "Raw JSON: $rawResponse")
-
-                        val weatherData = parseWeatherJson(rawResponse, city)
-
-                        context.getSharedPreferences(AppConstants.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(AppConstants.KEY_LAST_CITY, weatherData.cityName)
-                            .apply()
-
-                        WeatherUiState.Ready(weatherData)
-                    }
-                    HttpURLConnection.HTTP_NOT_FOUND -> {
-                        WeatherUiState.Failed(context.getString(R.string.error_city_not_found))
-                    }
-                    HttpURLConnection.HTTP_UNAUTHORIZED -> {
-                        Log.e("WeatherApp", "Błąd 401: Nieprawidłowy klucz API OpenWeather.")
-                        WeatherUiState.Failed(context.getString(R.string.error_invalid_api_key))
-                    }
-                    else -> {
-                        WeatherUiState.Failed(context.getString(R.string.error_unexpected_response))
-                    }
-                }
-            } catch (e: IOException) {
-                Log.e("WeatherApp", "Błąd sieci / timeout", e)
-                WeatherUiState.Failed(context.getString(R.string.error_no_network))
-            } catch (e: JSONException) {
-                Log.e("WeatherApp", "Błąd parsowania JSON", e)
-                WeatherUiState.Failed(context.getString(R.string.error_unexpected_response))
-            } catch (e: Exception) {
-                Log.e("WeatherApp", "Nieoczekiwany błąd", e)
-                WeatherUiState.Failed(context.getString(R.string.error_unexpected_response))
-            } finally {
-                connection?.disconnect()
-            }
-        }
-
-    private fun parseWeatherJson(jsonString: String, fallbackCity: String): WeatherData {
-        val root = JSONObject(jsonString)
-
-        val cityName = root.optString("name", fallbackCity).ifBlank { fallbackCity }
-
-        val weatherArray = root.getJSONArray("weather")
-        val firstWeather = weatherArray.getJSONObject(0)
-        val rawDesc = firstWeather.getString("description")
-        val description = rawDesc.replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
-        }
-
-        val mainObj = root.getJSONObject("main")
-        val temp = mainObj.getDouble("temp")
-        val feelsLike = mainObj.getDouble("feels_like")
-        val pressure = mainObj.getInt("pressure")
-        val humidity = mainObj.getInt("humidity")
-
-        val windObj = root.getJSONObject("wind")
-        val windSpeed = windObj.getDouble("speed")
-
-        return WeatherData(
-            cityName = cityName,
-            description = description,
-            temp = temp,
-            feelsLike = feelsLike,
-            humidity = humidity,
-            pressure = pressure,
-            windSpeed = windSpeed
-        )
-    }
-}
+import kotlin.time.Duration.Companion.seconds
 
 class WeatherActivity : ComponentActivity() {
+
+    private val weatherViewModel: WeatherViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+
         val city = intent.getStringExtra(AppConstants.EXTRA_CITY).orEmpty()
+        weatherViewModel.initialize(city)
 
         setContent {
             WeatherDarkTheme {
                 Surface(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    val viewModel: WeatherViewModel = viewModel()
-                    val uiState by viewModel.uiState.collectAsState()
+                    val uiState by weatherViewModel.uiState.collectAsStateWithLifecycle()
 
-                    LaunchedEffect(city) {
-                        if (city.isBlank()) {
-                            returnErrorAndFinish(getString(R.string.error_city_not_found))
-                        } else {
-                            viewModel.loadWeatherIfNeeded(city, applicationContext)
+                    val fatalError = uiState.fatalErrorMessage
+                    if (fatalError != null) {
+                        LaunchedEffect(fatalError) {
+                            returnErrorAndFinish(fatalError)
                         }
                     }
 
-                    when (val state = uiState) {
-                        is WeatherUiState.Loading -> {
+                    val weather = uiState.weather
+                    when {
+                        weather != null -> {
+                            LaunchedEffect(Unit) {
+                                setResult(RESULT_OK)
+                            }
+                            WeatherDetailsScreen(
+                                state = uiState,
+                                data = weather,
+                                onRefresh = { weatherViewModel.refreshManually() }
+                            )
+                        }
+                        uiState.isInitialLoading -> {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
@@ -187,20 +111,21 @@ class WeatherActivity : ComponentActivity() {
                                 CircularProgressIndicator()
                             }
                         }
-                        is WeatherUiState.Ready -> {
-                            LaunchedEffect(Unit) {
-                                setResult(Activity.RESULT_OK)
-                            }
-                            WeatherDetailsScreen(data = state.data)
-                        }
-                        is WeatherUiState.Failed -> {
-                            LaunchedEffect(state.errorMessage) {
-                                returnErrorAndFinish(state.errorMessage)
-                            }
-                        }
                     }
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        weatherViewModel.setScreenVisible(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            weatherViewModel.setScreenVisible(false)
         }
     }
 
@@ -208,57 +133,177 @@ class WeatherActivity : ComponentActivity() {
         val resultIntent = Intent().apply {
             putExtra(AppConstants.EXTRA_ERROR_MESSAGE, errorMsg)
         }
-        setResult(Activity.RESULT_CANCELED, resultIntent)
+        setResult(RESULT_CANCELED, resultIntent)
         finish()
     }
 }
 
 @Composable
-fun WeatherDetailsScreen(data: WeatherData) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp)
-    ) {
-        Text(
-            text = data.cityName,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = data.description,
-            fontSize = 16.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
-        )
-        Text(
-            text = "${data.temp.roundToInt()}°C",
-            fontSize = 60.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 24.dp)
-        )
+fun WeatherDetailsScreen(
+    state: WeatherScreenState,
+    data: WeatherData,
+    onRefresh: () -> Unit
+) {
+    val pullToRefreshState = rememberPullToRefreshState()
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
 
-        WeatherDetailRow(
-            label = stringResource(R.string.label_feels_like),
-            value = "${data.feelsLike.roundToInt()}°C"
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        WeatherDetailRow(
-            label = stringResource(R.string.label_humidity),
-            value = "${data.humidity}%"
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        WeatherDetailRow(
-            label = stringResource(R.string.label_pressure),
-            value = "${data.pressure} hPa"
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        WeatherDetailRow(
-            label = stringResource(R.string.label_wind),
-            value = String.format(Locale.getDefault(), "%.1f m/s", data.windSpeed)
-        )
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshing,
+        onRefresh = onRefresh,
+        state = pullToRefreshState,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp)
+        ) {
+            if (!state.isOnline) {
+                OfflineBanner(
+                    message = stringResource(R.string.offline_banner_weather),
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            } else if (!state.errorMessage.isNullOrBlank()) {
+                OfflineBanner(
+                    message = state.errorMessage,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(16.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = data.iconUrl,
+                        contentDescription = data.description.ifBlank {
+                            stringResource(R.string.weather_icon_fallback_desc)
+                        },
+                        placeholder = painterResource(R.drawable.ic_weather_placeholder),
+                        error = painterResource(R.drawable.ic_weather_error),
+                        fallback = painterResource(R.drawable.ic_weather_error),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(64.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(16.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = data.cityName,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = data.description,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "${data.temp.roundToInt()}°C",
+                fontSize = 60.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(bottom = 24.dp)
+            )
+
+            WeatherDetailRow(
+                label = stringResource(R.string.label_feels_like),
+                value = "${data.feelsLike.roundToInt()}°C"
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            WeatherDetailRow(
+                label = stringResource(R.string.label_humidity),
+                value = "${data.humidity}%"
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            WeatherDetailRow(
+                label = stringResource(R.string.label_pressure),
+                value = "${data.pressure} hPa"
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            WeatherDetailRow(
+                label = stringResource(R.string.label_wind),
+                value = String.format(locale, "%.1f m/s", data.windSpeed)
+            )
+
+            state.lastUpdatedMillis?.let { updatedMillis ->
+                Spacer(modifier = Modifier.height(20.dp))
+                LastUpdatedFooter(
+                    lastUpdatedMillis = updatedMillis,
+                    isOnline = state.isOnline,
+                    locale = locale
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun LastUpdatedFooter(
+    lastUpdatedMillis: Long,
+    isOnline: Boolean,
+    locale: Locale
+) {
+    var nowMillis by remember(lastUpdatedMillis) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+
+    LaunchedEffect(lastUpdatedMillis) {
+        while (true) {
+            delay(30.seconds)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+
+    val formattedTime = remember(lastUpdatedMillis, locale) {
+        SimpleDateFormat("HH:mm", locale).format(Date(lastUpdatedMillis))
+    }
+
+    val footerText = if (isOnline) {
+        stringResource(R.string.updated_at_format, formattedTime)
+    } else {
+        val elapsedMinutes = ((nowMillis - lastUpdatedMillis).coerceAtLeast(0L)) / 60_000L
+        val ageText = when {
+            elapsedMinutes < 1L -> stringResource(R.string.data_age_just_now)
+            elapsedMinutes == 1L -> stringResource(R.string.data_age_one_minute)
+            elapsedMinutes < 60L -> stringResource(R.string.data_age_minutes, elapsedMinutes)
+            else -> stringResource(R.string.data_age_over_hour)
+        }
+        "$ageText ($formattedTime)"
+    }
+
+    Text(
+        text = footerText,
+        fontSize = 13.sp,
+        color = if (isOnline) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.error
+        }
+    )
 }
 
 @Composable

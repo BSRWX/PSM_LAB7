@@ -9,9 +9,20 @@
     <string name="error_no_network">Brak połączenia z siecią lub przekroczono czas oczekiwania.</string>
     <string name="error_invalid_api_key">Błąd konfiguracji aplikacji: nieprawidłowy lub brakujący klucz API (401).</string>
     <string name="error_unexpected_response">Otrzymano nieoczekiwaną odpowiedź z serwera.</string>
+    <string name="error_offline_refresh_unavailable">Brak połączenia z internetem – odświeżanie niedostępne.</string>
+
+    <string name="offline_banner_main">Brak połączenia z internetem – wyszukiwanie niedostępne</string>
+    <string name="offline_banner_weather">Brak połączenia z internetem – odświeżanie niedostępne</string>
 
     <string name="label_feels_like">Odczuwalna</string>
     <string name="label_humidity">Wilgotność</string>
     <string name="label_pressure">Ciśnienie</string>
     <string name="label_wind">Wiatr</string>
+
+    <string name="weather_icon_fallback_desc">Ikona bieżących warunków pogodowych</string>
+    <string name="updated_at_format">Zaktualizowano o %1$s</string>
+    <string name="data_age_just_now">Dane sprzed chwili</string>
+    <string name="data_age_one_minute">Dane sprzed 1 minuty</string>
+    <string name="data_age_minutes">Dane sprzed %1$d minut</string>
+    <string name="data_age_over_hour">Dane sprzed ponad godziny</string>
 </resources>
